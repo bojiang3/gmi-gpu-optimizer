@@ -4,3 +4,4 @@ __pycache__/
 .streamlit/
 venv/
 .venv/
+.vercel

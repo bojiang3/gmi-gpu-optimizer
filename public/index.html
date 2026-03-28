@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GMI GPU Cost Optimizer Agent</title>
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; display: flex; flex-direction: column; }
+
+.header {
+  padding: 1.2rem 2rem; border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: linear-gradient(180deg, rgba(10,10,15,1), rgba(10,10,15,0.95));
+  position: sticky; top: 0; z-index: 10;
+}
+.header h1 {
+  font-size: 1.6rem; font-weight: 800;
+  background: linear-gradient(135deg, #00d2ff, #7b2ff7);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.header p { color: #666; font-size: 0.85rem; margin-top: 0.2rem; }
+
+.chat-container { flex: 1; overflow-y: auto; padding: 1.5rem 2rem; max-width: 900px; width: 100%; margin: 0 auto; }
+
+.message { margin-bottom: 1.5rem; animation: fadeIn 0.3s ease; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+.message.user { display: flex; justify-content: flex-end; }
+.message.user .bubble {
+  background: linear-gradient(135deg, #7b2ff7, #5b1fd7);
+  padding: 0.8rem 1.2rem; border-radius: 16px 16px 4px 16px;
+  max-width: 75%; font-size: 0.95rem; line-height: 1.5;
+}
+
+.message.assistant .bubble {
+  background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+  padding: 1rem 1.4rem; border-radius: 4px 16px 16px 16px;
+  max-width: 90%; font-size: 0.95rem; line-height: 1.6;
+}
+
+.tool-call {
+  background: rgba(123,47,247,0.08); border-left: 3px solid #7b2ff7;
+  padding: 0.5rem 0.8rem; border-radius: 0 8px 8px 0; margin: 0.5rem 0;
+  font-size: 0.82rem; font-family: 'Menlo', monospace; color: #b388ff;
+}
+.tool-result {
+  background: rgba(0,210,255,0.06); border-left: 3px solid #00d2ff;
+  padding: 0.5rem 0.8rem; border-radius: 0 8px 8px 0; margin: 0.3rem 0 0.5rem 0;
+  font-size: 0.78rem; color: #888; cursor: pointer; max-height: 2.5rem; overflow: hidden;
+  transition: max-height 0.3s ease;
+}
+.tool-result.expanded { max-height: 300px; overflow-y: auto; }
+.tool-result code { font-size: 0.75rem; }
+
+.chart-container { margin: 0.8rem 0; border-radius: 12px; overflow: hidden; }
+
+.answer-text { margin-top: 0.8rem; }
+.answer-text h3, .answer-text h2, .answer-text h1 { color: #00d2ff; margin: 1rem 0 0.4rem; font-size: 1rem; }
+.answer-text ul { padding-left: 1.2rem; }
+.answer-text li { margin: 0.3rem 0; }
+.answer-text strong { color: #e0e0e0; }
+.answer-text code { background: rgba(255,255,255,0.08); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
+
+.examples {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem;
+  max-width: 900px; margin: 0 auto; padding: 0 2rem 1rem;
+}
+.example-btn {
+  background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
+  color: #aaa; padding: 0.7rem 1rem; border-radius: 10px; cursor: pointer;
+  font-size: 0.82rem; text-align: left; transition: all 0.2s;
+}
+.example-btn:hover { border-color: #7b2ff7; color: #e0e0e0; background: rgba(123,47,247,0.06); }
+
+.input-area {
+  padding: 1rem 2rem 1.5rem; border-top: 1px solid rgba(255,255,255,0.06);
+  background: rgba(10,10,15,0.98); position: sticky; bottom: 0;
+}
+.input-wrap {
+  max-width: 900px; margin: 0 auto; display: flex; gap: 0.6rem;
+}
+.input-wrap input {
+  flex: 1; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+  color: #e0e0e0; padding: 0.8rem 1rem; border-radius: 12px; font-size: 0.95rem;
+  outline: none; transition: border-color 0.2s;
+}
+.input-wrap input:focus { border-color: #7b2ff7; }
+.input-wrap input::placeholder { color: #555; }
+.input-wrap button {
+  background: linear-gradient(135deg, #00d2ff, #7b2ff7); border: none;
+  color: white; padding: 0.8rem 1.5rem; border-radius: 12px; cursor: pointer;
+  font-weight: 600; font-size: 0.95rem; transition: opacity 0.2s; white-space: nowrap;
+}
+.input-wrap button:hover { opacity: 0.9; }
+.input-wrap button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.loading { display: flex; align-items: center; gap: 0.5rem; color: #888; font-size: 0.85rem; padding: 0.5rem 0; }
+.loading .dot { width: 6px; height: 6px; background: #7b2ff7; border-radius: 50%; animation: pulse 1s infinite; }
+.loading .dot:nth-child(2) { animation-delay: 0.2s; }
+.loading .dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+
+.arch-badge {
+  display: inline-block; background: rgba(123,47,247,0.1); border: 1px solid rgba(123,47,247,0.2);
+  padding: 0.2rem 0.6rem; border-radius: 6px; font-size: 0.7rem; color: #b388ff; margin-left: 0.5rem;
+}
+
+@media (max-width: 600px) {
+  .examples { grid-template-columns: 1fr; }
+  .chat-container, .input-wrap, .examples { padding-left: 1rem; padding-right: 1rem; }
+}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>⚡ GMI GPU Cost Optimizer Agent</h1>
+  <p>Agentic AI with autonomous tool use <span class="arch-badge">Kimi K2.5 → Tools → Reasoning → Recommendation</span></p>
+</div>
+
+<div class="chat-container" id="chat"></div>
+
+<div class="examples" id="examples">
+  <button class="example-btn" onclick="sendExample(this)">Deploy a Llama 70B model for a chatbot, 50 QPS, $15k/month budget</button>
+  <button class="example-btn" onclick="sendExample(this)">Compare serverless vs dedicated for a 7B model with 5 QPS, 8 hours/day</button>
+  <button class="example-btn" onclick="sendExample(this)">Cheapest way to serve a 405B research model, 8 hours a day?</button>
+  <button class="example-btn" onclick="sendExample(this)">Plan scaling from 10 QPS to 200 QPS for a 34B code assistant</button>
+</div>
+
+<div class="input-area">
+  <div class="input-wrap">
+    <input type="text" id="userInput" placeholder="Describe your AI workload (model size, QPS, budget...)" onkeydown="if(event.key==='Enter')send()">
+    <button id="sendBtn" onclick="send()">Send ⚡</button>
+  </div>
+</div>
+
+<script>
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('userInput');
+const sendBtn = document.getElementById('sendBtn');
+const examplesEl = document.getElementById('examples');
+let chatHistory = [];
+
+function sendExample(btn) {
+  inputEl.value = btn.textContent;
+  send();
+}
+
+function addMessage(role, html) {
+  const div = document.createElement('div');
+  div.className = `message ${role}`;
+  div.innerHTML = `<div class="bubble">${html}</div>`;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return div.querySelector('.bubble');
+}
+
+function addLoading() {
+  const div = document.createElement('div');
+  div.className = 'message assistant';
+  div.id = 'loading';
+  div.innerHTML = `<div class="bubble"><div class="loading"><div class="dot"></div><div class="dot"></div><div class="dot"></div><span>Agent is thinking & using tools...</span></div></div>`;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function removeLoading() {
+  const el = document.getElementById('loading');
+  if (el) el.remove();
+}
+
+function renderChart(data) {
+  const id = 'chart-' + Math.random().toString(36).slice(2);
+  const colors = data.names.map(n => n === 'Serverless' ? '#00d2ff' : '#7b2ff7');
+  const div = document.createElement('div');
+  div.className = 'chart-container';
+  div.innerHTML = `<div id="${id}" style="width:100%;height:350px;"></div>`;
+  return { el: div, render: () => {
+    const traces = [{
+      x: data.names, y: data.costs, type: 'bar',
+      marker: { color: colors },
+      text: data.costs.map(c => '$' + c.toLocaleString()), textposition: 'outside',
+      textfont: { size: 13, color: '#ccc' },
+    }];
+    const layout = {
+      title: { text: data.title || 'Monthly Cost Comparison', font: { color: '#ccc', size: 14 } },
+      yaxis: { title: '$/month', gridcolor: 'rgba(255,255,255,0.05)', color: '#888' },
+      xaxis: { color: '#888' },
+      plot_bgcolor: 'rgba(0,0,0,0)', paper_bgcolor: 'rgba(0,0,0,0)',
+      font: { color: '#ccc' }, margin: { t: 40, b: 40, l: 60, r: 20 },
+      shapes: data.budget ? [{ type: 'line', x0: -0.5, x1: data.names.length - 0.5, y0: data.budget, y1: data.budget, line: { color: '#ff6b6b', width: 2, dash: 'dash' } }] : [],
+      annotations: data.budget ? [{ x: data.names.length - 1, y: data.budget, text: `Budget $${data.budget.toLocaleString()}`, showarrow: false, yshift: 15, font: { color: '#ff6b6b', size: 11 } }] : [],
+    };
+    Plotly.newPlot(id, traces, layout, { responsive: true, displayModeBar: false });
+  }};
+}
+
+async function send() {
+  const text = inputEl.value.trim();
+  if (!text) return;
+
+  examplesEl.style.display = 'none';
+  inputEl.value = '';
+  sendBtn.disabled = true;
+
+  addMessage('user', text);
+  chatHistory.push({ role: 'user', content: text });
+  addLoading();
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: chatHistory }),
+    });
+    const data = await res.json();
+    removeLoading();
+
+    if (data.error) {
+      addMessage('assistant', `<span style="color:#ff6b6b;">Error: ${data.error}</span>`);
+      sendBtn.disabled = false;
+      return;
+    }
+
+    const bubble = addMessage('assistant', '');
+    let answerText = '';
+    const charts = [];
+
+    for (const step of (data.steps || [])) {
+      if (step.type === 'tool_call') {
+        const args = Object.entries(step.args).map(([k,v]) => `${k}=${v}`).join(', ');
+        bubble.innerHTML += `<div class="tool-call">🔧 ${step.name}(${args})</div>`;
+      } else if (step.type === 'tool_result') {
+        const json = JSON.stringify(step.result, null, 2).slice(0, 300);
+        bubble.innerHTML += `<div class="tool-result" onclick="this.classList.toggle('expanded')"><code>📊 ${step.name} result (click to expand)</code><pre><code>${json}${json.length >= 300 ? '...' : ''}</code></pre></div>`;
+      } else if (step.type === 'chart') {
+        const chart = renderChart(step.data);
+        bubble.appendChild(chart.el);
+        charts.push(chart);
+      } else if (step.type === 'answer') {
+        answerText = step.text;
+        const answerDiv = document.createElement('div');
+        answerDiv.className = 'answer-text';
+        answerDiv.innerHTML = marked.parse(step.text);
+        bubble.appendChild(answerDiv);
+      }
+    }
+
+    charts.forEach(c => c.render());
+    chatHistory.push({ role: 'assistant', content: answerText });
+  } catch (e) {
+    removeLoading();
+    addMessage('assistant', `<span style="color:#ff6b6b;">Network error: ${e.message}</span>`);
+  }
+
+  sendBtn.disabled = false;
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+</script>
+</body>
+</html>
